@@ -1,6 +1,7 @@
 package app;
 
 import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.IOException;
@@ -23,9 +24,11 @@ public class Main {
     static HttpServer create(int port) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress(port), 0);
         String greeting = System.getenv().getOrDefault("GREETING", "hello");
-        server.createContext("/healthz", ex -> send(ex, 200, "{\"status\":\"ok\"}"));
-        server.createContext("/convert", Main::handleConvert);
-        server.createContext("/", ex -> {
+        server.createContext("/healthz", timed(ex -> send(ex, 200, "{\"status\":\"ok\"}")));
+        server.createContext("/convert", timed(Main::handleConvert));
+        server.createContext("/metrics", timed(ex -> send(ex, 200, Metrics.render(),
+                "text/plain; version=0.0.4; charset=utf-8")));
+        server.createContext("/", timed(ex -> {
             if (ex.getRequestURI().getPath().equals("/")) {
                 send(ex, 200, "{\"service\":\"currency-converter\","
                     + "\"greeting\":\"" + escape(greeting) + "\","
@@ -33,8 +36,22 @@ public class Main {
             } else {
                 send(ex, 404, "{\"error\":\"not found\"}");
             }
-        });
+        }));
         return server;
+    }
+
+    /** Wraps a handler so every request it answers is counted and timed (Week 12). */
+    private static HttpHandler timed(HttpHandler handler) {
+        return ex -> {
+            long start = System.nanoTime();
+            try {
+                handler.handle(ex);
+            } finally {
+                double seconds = (System.nanoTime() - start) / 1e9;
+                String route = Metrics.route(ex.getRequestURI().getPath());
+                Metrics.observe(ex.getRequestMethod(), route, ex.getResponseCode(), seconds);
+            }
+        };
     }
 
     private static void handleConvert(HttpExchange ex) throws IOException {
@@ -77,11 +94,16 @@ public class Main {
     }
 
     private static void send(HttpExchange ex, int code, String body) throws IOException {
+        send(ex, code, body, "application/json; charset=utf-8");
+    }
+
+    private static void send(HttpExchange ex, int code, String body, String contentType)
+            throws IOException {
         byte[] data = body.getBytes(StandardCharsets.UTF_8);
-        ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        ex.getResponseHeaders().set("Content-Type", contentType);
         ex.sendResponseHeaders(code, data.length);
         try (OutputStream os = ex.getResponseBody()) {
             os.write(data);
         }
     }
-}
+}

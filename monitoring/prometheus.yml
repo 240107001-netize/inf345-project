@@ -1,0 +1,11 @@
+# Prometheus for the local monitoring stack (Week 12). It pulls /metrics from the app.
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: app
+    metrics_path: /metrics
+    static_configs:
+      # The Compose service name, not localhost: inside the Prometheus container,
+      # localhost is Prometheus itself.
+      - targets: ["app:8080"]
